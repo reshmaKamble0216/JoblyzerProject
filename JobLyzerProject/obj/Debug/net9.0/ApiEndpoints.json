@@ -1,69 +1,5 @@
 [
   {
-    "ContainingType": "JobLyzerProject.Controllers.AccountController",
-    "Method": "Login",
-    "RelativePath": "api/Account/login",
-    "HttpMethod": "POST",
-    "IsController": true,
-    "Order": 0,
-    "Parameters": [
-      {
-        "Name": "dto",
-        "Type": "JobLyzerProject.Controllers.LoginRequest",
-        "IsRequired": true
-      }
-    ],
-    "ReturnTypes": []
-  },
-  {
-    "ContainingType": "JobLyzerProject.Controllers.AccountController",
-    "Method": "RegisterAdmin",
-    "RelativePath": "api/Account/register-admin",
-    "HttpMethod": "POST",
-    "IsController": true,
-    "Order": 0,
-    "Parameters": [
-      {
-        "Name": "dto",
-        "Type": "JobLyzerProject.Controllers.RegisterAdminDto",
-        "IsRequired": true
-      }
-    ],
-    "ReturnTypes": []
-  },
-  {
-    "ContainingType": "JobLyzerProject.Controllers.AccountController",
-    "Method": "RegisterRecruiter",
-    "RelativePath": "api/Account/register-recruiter",
-    "HttpMethod": "POST",
-    "IsController": true,
-    "Order": 0,
-    "Parameters": [
-      {
-        "Name": "req",
-        "Type": "JobLyzerProject.Controllers.RegisterRecruiterRequest",
-        "IsRequired": true
-      }
-    ],
-    "ReturnTypes": []
-  },
-  {
-    "ContainingType": "JobLyzerProject.Controllers.AccountController",
-    "Method": "RegisterStudent",
-    "RelativePath": "api/Account/register-student",
-    "HttpMethod": "POST",
-    "IsController": true,
-    "Order": 0,
-    "Parameters": [
-      {
-        "Name": "dto",
-        "Type": "JobLyzerProject.Controllers.RegisterStudentDto",
-        "IsRequired": true
-      }
-    ],
-    "ReturnTypes": []
-  },
-  {
     "ContainingType": "JobLyzerProject.Controllers.AdminController",
     "Method": "GetDashboardStats",
     "RelativePath": "api/Admin/dashboard-stats",
@@ -218,6 +154,78 @@
   },
   {
     "ContainingType": "JobLyzerProject.Controllers.AccountController",
+    "Method": "AdminOnlyCheck",
+    "RelativePath": "api/auth/admin-check",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.ApiResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
+  },
+  {
+    "ContainingType": "JobLyzerProject.Controllers.AccountController",
+    "Method": "ChangePassword",
+    "RelativePath": "api/auth/change-password",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "request",
+        "Type": "JobLyzerProject_Models.DTOs.ChangePasswordRequestDto",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.ApiResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
+  },
+  {
+    "ContainingType": "JobLyzerProject.Controllers.AccountController",
+    "Method": "ForgotPassword",
+    "RelativePath": "api/auth/forgot-password",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "request",
+        "Type": "JobLyzerProject_Models.DTOs.ForgotPasswordRequestDto",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.ApiResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
+  },
+  {
+    "ContainingType": "JobLyzerProject.Controllers.AccountController",
     "Method": "Login",
     "RelativePath": "api/auth/login",
     "HttpMethod": "POST",
@@ -225,60 +233,186 @@
     "Order": 0,
     "Parameters": [
       {
-        "Name": "dto",
-        "Type": "JobLyzerProject.Controllers.LoginRequest",
+        "Name": "request",
+        "Type": "JobLyzerProject_Models.DTOs.LoginRequestDto",
         "IsRequired": true
       }
     ],
-    "ReturnTypes": []
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.AuthResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
   },
   {
     "ContainingType": "JobLyzerProject.Controllers.AccountController",
-    "Method": "RegisterAdmin",
-    "RelativePath": "api/auth/register-admin",
+    "Method": "GetProfile",
+    "RelativePath": "api/auth/profile",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.UserProfileResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
+  },
+  {
+    "ContainingType": "JobLyzerProject.Controllers.AccountController",
+    "Method": "UpdateProfile",
+    "RelativePath": "api/auth/profile",
+    "HttpMethod": "PUT",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "request",
+        "Type": "JobLyzerProject_Models.DTOs.UpdateProfileRequestDto",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.ApiResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
+  },
+  {
+    "ContainingType": "JobLyzerProject.Controllers.AccountController",
+    "Method": "UploadProfilePhoto",
+    "RelativePath": "api/auth/profile-photo",
     "HttpMethod": "POST",
     "IsController": true,
     "Order": 0,
     "Parameters": [
       {
-        "Name": "dto",
-        "Type": "JobLyzerProject.Controllers.RegisterAdminDto",
-        "IsRequired": true
+        "Name": "photo",
+        "Type": "Microsoft.AspNetCore.Http.IFormFile",
+        "IsRequired": false
       }
     ],
-    "ReturnTypes": []
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.ApiResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
   },
   {
     "ContainingType": "JobLyzerProject.Controllers.AccountController",
-    "Method": "RegisterRecruiter",
-    "RelativePath": "api/auth/register-recruiter",
+    "Method": "RecruiterOnlyCheck",
+    "RelativePath": "api/auth/recruiter-check",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.ApiResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
+  },
+  {
+    "ContainingType": "JobLyzerProject.Controllers.AccountController",
+    "Method": "Register",
+    "RelativePath": "api/auth/register",
     "HttpMethod": "POST",
     "IsController": true,
     "Order": 0,
     "Parameters": [
       {
-        "Name": "req",
-        "Type": "JobLyzerProject.Controllers.RegisterRecruiterRequest",
+        "Name": "request",
+        "Type": "JobLyzerProject_Models.DTOs.UnifiedRegisterRequestDto",
         "IsRequired": true
       }
     ],
-    "ReturnTypes": []
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.AuthResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
   },
   {
     "ContainingType": "JobLyzerProject.Controllers.AccountController",
-    "Method": "RegisterStudent",
-    "RelativePath": "api/auth/register-student",
+    "Method": "ResetPassword",
+    "RelativePath": "api/auth/reset-password",
     "HttpMethod": "POST",
     "IsController": true,
     "Order": 0,
     "Parameters": [
       {
-        "Name": "dto",
-        "Type": "JobLyzerProject.Controllers.RegisterStudentDto",
+        "Name": "request",
+        "Type": "JobLyzerProject_Models.DTOs.ResetPasswordRequestDto",
         "IsRequired": true
       }
     ],
-    "ReturnTypes": []
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.ApiResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
+  },
+  {
+    "ContainingType": "JobLyzerProject.Controllers.AccountController",
+    "Method": "StudentOnlyCheck",
+    "RelativePath": "api/auth/student-check",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": [
+      {
+        "Type": "JobLyzerProject_Models.DTOs.ApiResponseDto",
+        "MediaTypes": [
+          "text/plain",
+          "application/json",
+          "text/json"
+        ],
+        "StatusCode": 200
+      }
+    ]
   },
   {
     "ContainingType": "JobLyzerProject.Controllers.JobsController",

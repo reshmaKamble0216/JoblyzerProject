@@ -1,9 +1,10 @@
-﻿using System.Threading.Tasks;
+﻿using JobLyzerProject_Models.DTOs;
+using System.Threading.Tasks;
 
 namespace JobLyzerProject_Services.Interfaces
 {
     public interface IEmailService
     {
-        Task SendRegistrationEmailAsync(string toEmail, string fullName, string role);
+        Task<bool> SendEmailAsync(EmailRequestDto request);
     }
 }

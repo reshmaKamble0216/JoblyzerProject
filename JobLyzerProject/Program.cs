@@ -1,4 +1,5 @@
 using JobLyzerProject_Models.Models;
+using JobLyzerProject_Models.Options;
 using JoblyzerProject_Services.Implementations;
 using JobLyzerProject_Services.Interfaces;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -64,9 +65,15 @@ builder.Services.AddAuthentication(options =>
     options.ExpireTimeSpan = TimeSpan.FromMinutes(60);
 });
 
-// 3. Application Services
-builder.Services.AddScoped<IAuthService, AuthService>();
+
+// Bind strongly-typed configuration options (DIP)
+builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("EmailSettings"));
+builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("Jwt"));
+
+// Register SOLID single-responsibility services
+builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
 builder.Services.AddScoped<IEmailService, EmailService>();
+builder.Services.AddScoped<IAuthService, AuthService>();
 
 // 4. Controllers & Swagger
 builder.Services.AddControllersWithViews();
@@ -94,6 +101,11 @@ app.UseSwaggerUI(options =>
 {
     options.SwaggerEndpoint("/swagger/v1/swagger.json", "JobLyzer API v1");
 });
+using (var scope = app.Services.CreateScope())
+{
+    var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
+    await authService.SeedDefaultRolesAsync();
+}
 
 app.UseStaticFiles();
 app.UseRouting();

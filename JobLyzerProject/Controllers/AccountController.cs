@@ -1,308 +1,154 @@
-﻿using JobLyzerProject_Models.Models;
+﻿using JobLyzerProject_Models.DTOs;
 using JobLyzerProject_Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.IdentityModel.Tokens;
 using System;
-using System.Collections.Generic;
-using System.IdentityModel.Tokens.Jwt;
+using System.IO;
+using System.Linq;
 using System.Security.Claims;
-using System.Text;
 using System.Threading.Tasks;
 
 namespace JobLyzerProject.Controllers
 {
-    public record LoginRequest(string Email, string Password);
-
-    public record RegisterStudentDto(
-        string FullName,
-        string Email,
-        string Password,
-        string? Headline,
-        int? GraduationYear,
-        string? ResumeUrl
-    );
-
-    public record RegisterRecruiterRequest(
-        string FullName,
-        string Email,
-        string Password,
-        string CompanyName,
-        string CompanyWebsite
-    );
-
-    public record RegisterAdminDto(
-        string FullName,
-        string Email,
-        string Password
-    );
-
     [ApiController]
-    [Route("api/[controller]")]
     [Route("api/auth")]
     public class AccountController : ControllerBase
     {
-        private readonly JobPlatformContext _context;
-        private readonly IConfiguration _config;
-        private readonly IEmailService _emailService;
+        private readonly IAuthService _authService;
 
-        public AccountController(
-            JobPlatformContext context,
-            IConfiguration config,
-            IEmailService emailService)
+        public AccountController(IAuthService authService)
         {
-            _context = context;
-            _config = config;
-            _emailService = emailService;
+            _authService = authService;
+        }
+
+        [HttpPost("register")]
+        public async Task<ActionResult<AuthResponseDto>> Register([FromBody] UnifiedRegisterRequestDto request)
+        {
+            var result = await _authService.RegisterAsync(request);
+            if (!result.Success)
+                return BadRequest(result);
+
+            return Ok(result);
         }
 
         [HttpPost("login")]
-        public async Task<IActionResult> Login([FromBody] LoginRequest dto)
+        public async Task<ActionResult<AuthResponseDto>> Login([FromBody] LoginRequestDto request)
         {
-            try
-            {
-                var user = await _context.Users
-                    .Include(u => u.Role)
-                    .FirstOrDefaultAsync(u => u.Email == dto.Email);
+            var result = await _authService.LoginAsync(request);
+            if (!result.Success)
+                return Unauthorized(result);
 
-                if (user == null)
-                    return Unauthorized(new { message = "Invalid email or password." });
-
-                bool isPasswordValid = user.PasswordHash.StartsWith("$2")
-                    ? BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash)
-                    : user.PasswordHash == dto.Password;
-
-                if (!isPasswordValid)
-                    return Unauthorized(new { message = "Invalid email or password." });
-
-                var roleName = user.Role?.Name ?? "Student";
-                var token = GenerateJwtToken(user, roleName);
-
-                return Ok(new
-                {
-                    token,
-                    userId = user.Id,
-                    fullName = user.FullName,
-                    email = user.Email,
-                    role = roleName
-                });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { message = ex.Message, inner = ex.InnerException?.Message });
-            }
+            return Ok(result);
         }
 
-        [HttpPost("register-student")]
-        public async Task<IActionResult> RegisterStudent([FromBody] RegisterStudentDto dto)
+        [Authorize]
+        [HttpGet("profile")]
+        public async Task<ActionResult<UserProfileResponseDto>> GetProfile()
         {
-            if (await _context.Users.AnyAsync(u => u.Email == dto.Email))
-                return BadRequest(new { message = "Email is already registered." });
+            if (!Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out Guid userId))
+                return Unauthorized();
 
-            var studentRole = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "Student");
-            if (studentRole == null)
-            {
-                studentRole = new Role
-                {
-                    Id = Guid.NewGuid(),
-                    Name = "Student"
-                };
-                _context.Roles.Add(studentRole);
-                await _context.SaveChangesAsync();
-            }
+            var profile = await _authService.GetUserProfileAsync(userId);
+            if (profile == null)
+                return NotFound(new ApiResponseDto { Success = false, Message = "Profile not found." });
 
-            var user = new User
-            {
-                Id = Guid.NewGuid(),
-                FullName = dto.FullName,
-                Email = dto.Email,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
-                RoleId = studentRole.Id,
-                CreatedAt = DateTime.UtcNow
-            };
-            _context.Users.Add(user);
-            await _context.SaveChangesAsync();
-
-            var studentProfile = new StudentProfile
-            {
-                UserId = user.Id,
-                Headline = dto.Headline,
-                GraduationYear = dto.GraduationYear,
-                ResumeUrl = dto.ResumeUrl
-            };
-            _context.StudentProfiles.Add(studentProfile);
-            await _context.SaveChangesAsync();
-
-            bool emailSent = false;
-            try
-            {
-                await _emailService.SendRegistrationEmailAsync(user.Email, user.FullName, "Student");
-                emailSent = true;
-            }
-            catch
-            {
-                emailSent = false;
-            }
-
-            var token = GenerateJwtToken(user, "Student");
-
-            return Ok(new
-            {
-                message = "Student registered successfully.",
-                emailSent,
-                token,
-                userId = user.Id,
-                fullName = user.FullName,
-                email = user.Email,
-                role = "Student"
-            });
+            return Ok(profile);
         }
 
-        [HttpPost("register-recruiter")]
-        public async Task<IActionResult> RegisterRecruiter([FromBody] RegisterRecruiterRequest req)
+        [Authorize]
+        [HttpPut("profile")]
+        public async Task<ActionResult<ApiResponseDto>> UpdateProfile([FromBody] UpdateProfileRequestDto request)
         {
-            if (await _context.Users.AnyAsync(u => u.Email == req.Email))
-                return BadRequest(new { message = "Email is already registered." });
+            if (!Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out Guid userId))
+                return Unauthorized();
 
-            var role = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "Recruiter");
-            if (role == null)
-            {
-                role = new Role
-                {
-                    Id = Guid.NewGuid(),
-                    Name = "Recruiter"
-                };
-                _context.Roles.Add(role);
-                await _context.SaveChangesAsync();
-            }
+            var result = await _authService.UpdateProfileAsync(userId, request);
+            if (!result.Success)
+                return BadRequest(result);
 
-            var user = new User
-            {
-                Id = Guid.NewGuid(),
-                FullName = req.FullName,
-                Email = req.Email,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(req.Password),
-                RoleId = role.Id,
-                CreatedAt = DateTime.UtcNow
-            };
-            _context.Users.Add(user);
-            await _context.SaveChangesAsync();
-
-            _context.RecruiterProfiles.Add(new RecruiterProfile
-            {
-                UserId = user.Id,
-                CompanyName = req.CompanyName,
-                CompanyWebsite = req.CompanyWebsite
-            });
-            await _context.SaveChangesAsync();
-
-            bool emailSent = false;
-            try
-            {
-                await _emailService.SendRegistrationEmailAsync(user.Email, user.FullName, "Recruiter");
-                emailSent = true;
-            }
-            catch
-            {
-                emailSent = false;
-            }
-
-            var token = GenerateJwtToken(user, "Recruiter");
-
-            return Ok(new
-            {
-                message = "Recruiter registered successfully.",
-                emailSent,
-                token,
-                userId = user.Id,
-                fullName = user.FullName,
-                email = user.Email,
-                role = "Recruiter"
-            });
+            return Ok(result);
         }
 
-        [HttpPost("register-admin")]
-        public async Task<IActionResult> RegisterAdmin([FromBody] RegisterAdminDto dto)
+        [Authorize]
+        [HttpPost("profile-photo")]
+        public async Task<ActionResult<ApiResponseDto>> UploadProfilePhoto(IFormFile photo)
         {
-            if (await _context.Users.AnyAsync(u => u.Email == dto.Email))
-                return BadRequest(new { message = "Email is already registered." });
+            if (!Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out Guid userId))
+                return Unauthorized();
 
-            var adminRole = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "Admin");
-            if (adminRole == null)
+            if (photo == null || photo.Length == 0)
+                return BadRequest(new ApiResponseDto { Success = false, Message = "No photo file provided." });
+
+            var allowedExtensions = new[] { ".jpg", ".jpeg", ".png", ".webp" };
+            var ext = Path.GetExtension(photo.FileName).ToLowerInvariant();
+            if (!allowedExtensions.Contains(ext))
+                return BadRequest(new ApiResponseDto { Success = false, Message = "Only JPG, PNG, and WEBP images are allowed." });
+
+            var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "profile-photos");
+            Directory.CreateDirectory(folderPath);
+
+            foreach (var existing in Directory.GetFiles(folderPath, $"{userId}.*"))
+                System.IO.File.Delete(existing);
+
+            var fileName = $"{userId}{ext}";
+            var fullPath = Path.Combine(folderPath, fileName);
+
+            using (var stream = new FileStream(fullPath, FileMode.Create))
             {
-                adminRole = new Role
-                {
-                    Id = Guid.NewGuid(),
-                    Name = "Admin"
-                };
-                _context.Roles.Add(adminRole);
-                await _context.SaveChangesAsync();
+                await photo.CopyToAsync(stream);
             }
 
-            var user = new User
-            {
-                Id = Guid.NewGuid(),
-                FullName = dto.FullName,
-                Email = dto.Email,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
-                RoleId = adminRole.Id,
-                CreatedAt = DateTime.UtcNow
-            };
-            _context.Users.Add(user);
-            await _context.SaveChangesAsync();
+            var photoUrl = $"/profile-photos/{fileName}";
+            var result = await _authService.UpdateProfilePhotoAsync(userId, photoUrl);
 
-            bool emailSent = false;
-            try
-            {
-                await _emailService.SendRegistrationEmailAsync(user.Email, user.FullName, "Admin");
-                emailSent = true;
-            }
-            catch
-            {
-                emailSent = false;
-            }
-
-            var token = GenerateJwtToken(user, "Admin");
-
-            return Ok(new
-            {
-                message = "Admin registered successfully.",
-                emailSent,
-                token,
-                userId = user.Id,
-                fullName = user.FullName,
-                email = user.Email,
-                role = "Admin"
-            });
+            return Ok(new ApiResponseDto { Success = true, Message = photoUrl });
         }
 
-        private string GenerateJwtToken(User user, string roleName)
+        [Authorize]
+        [HttpPost("change-password")]
+        public async Task<ActionResult<ApiResponseDto>> ChangePassword([FromBody] ChangePasswordRequestDto request)
         {
-            var rawKey = _config["Jwt:Key"] ?? "SuperSecretJobLyzerKey2026_MustBe32Chars!";
-            if (rawKey.Length < 32)
-                rawKey = rawKey.PadRight(32, '_');
+            if (!Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out Guid userId))
+                return Unauthorized();
 
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(rawKey));
-            var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+            var result = await _authService.ChangePasswordAsync(userId, request);
+            if (!result.Success)
+                return BadRequest(result);
 
-            var claims = new List<Claim>
-            {
-                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-                new Claim(ClaimTypes.Name, user.FullName ?? user.Email),
-                new Claim(ClaimTypes.Email, user.Email),
-                new Claim(ClaimTypes.Role, roleName)
-            };
-
-            var token = new JwtSecurityToken(
-                issuer: _config["Jwt:Issuer"] ?? "JobLyzerAPI",
-                audience: _config["Jwt:Audience"] ?? "JobLyzerUI",
-                claims: claims,
-                expires: DateTime.UtcNow.AddHours(8),
-                signingCredentials: creds
-            );
-
-            return new JwtSecurityTokenHandler().WriteToken(token);
+            return Ok(result);
         }
+
+        [HttpPost("forgot-password")]
+        public async Task<ActionResult<ApiResponseDto>> ForgotPassword([FromBody] ForgotPasswordRequestDto request)
+        {
+            var result = await _authService.ForgotPasswordAsync(request);
+            return Ok(result);
+        }
+
+        [HttpPost("reset-password")]
+        public async Task<ActionResult<ApiResponseDto>> ResetPassword([FromBody] ResetPasswordRequestDto request)
+        {
+            var result = await _authService.ResetPasswordAsync(request);
+            if (!result.Success)
+                return BadRequest(result);
+
+            return Ok(result);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpGet("admin-check")]
+        public ActionResult<ApiResponseDto> AdminOnlyCheck()
+            => Ok(new ApiResponseDto { Success = true, Message = "Authorized as Admin." });
+
+        [Authorize(Roles = "Recruiter")]
+        [HttpGet("recruiter-check")]
+        public ActionResult<ApiResponseDto> RecruiterOnlyCheck()
+            => Ok(new ApiResponseDto { Success = true, Message = "Authorized as Recruiter." });
+
+        [Authorize(Roles = "Student")]
+        [HttpGet("student-check")]
+        public ActionResult<ApiResponseDto> StudentOnlyCheck()
+            => Ok(new ApiResponseDto { Success = true, Message = "Authorized as Student." });
     }
 }

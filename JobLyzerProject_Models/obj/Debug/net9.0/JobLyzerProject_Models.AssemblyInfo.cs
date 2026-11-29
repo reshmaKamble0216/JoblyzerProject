@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("JobLyzerProject_Models")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+9d5dadffa433374c227f70feb3388a8bb5a42a0d")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+d62e6514a3e6245635f88abf161565d09594e915")]
 [assembly: System.Reflection.AssemblyProductAttribute("JobLyzerProject_Models")]
 [assembly: System.Reflection.AssemblyTitleAttribute("JobLyzerProject_Models")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

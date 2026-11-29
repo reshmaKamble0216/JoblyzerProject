@@ -1,9 +1,14 @@
-﻿using JobLyzerProject_Models.Models;
-using JobLyzerProject_Services.Interfaces;
+﻿using JobLyzerProject_Models.DTOs;
+using JobLyzerProject_Models.Models;
+using JobLyzerProject_Models.Options;
 using JobLyzerProject_Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using System;
+using System.Collections.Concurrent;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 
 namespace JoblyzerProject_Services.Implementations
@@ -11,157 +16,323 @@ namespace JoblyzerProject_Services.Implementations
     public class AuthService : IAuthService
     {
         private readonly JobPlatformContext _context;
+        private readonly IEmailService _emailService;
+        private readonly IJwtTokenService _jwtTokenService;
+        private readonly EmailSettings _emailSettings;
 
-        public AuthService(JobPlatformContext context)
+        private static readonly ConcurrentDictionary<string, (string Token, DateTime ExpiresAt)> _resetTokens = new();
+
+        public AuthService(
+            JobPlatformContext context,
+            IEmailService emailService,
+            IJwtTokenService jwtTokenService,
+            IOptions<EmailSettings> emailSettings)
         {
             _context = context;
+            _emailService = emailService;
+            _jwtTokenService = jwtTokenService;
+            _emailSettings = emailSettings.Value;
         }
 
-        public async Task<User?> ValidateUserAsync(string email, string password)
+        public async Task SeedDefaultRolesAsync()
         {
-            var user = await _context.Users
-                .Include(u => u.Role)
-                .FirstOrDefaultAsync(u => u.Email == email);
-
-            if (user == null || !BCrypt.Net.BCrypt.Verify(password, user.PasswordHash))
-                return null;
-
-            return user;
-        }
-
-        public async Task<(bool Success, string Message)> RegisterStudentAsync(
-            string fullName,
-            string email,
-            string password,
-            string? headline,
-            string? resumeUrl,
-            int? graduationYear)
-        {
-            if (await _context.Users.AnyAsync(u => u.Email == email))
-                return (false, "Email is already registered.");
-
-            var studentRole = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "Student");
-            if (studentRole == null)
-                return (false, "Student role not found in database.");
-
-            var user = new User
+            string[] defaultRoles = { "Admin", "Recruiter", "Student" };
+            foreach (var roleName in defaultRoles)
             {
-                Id = Guid.NewGuid(),
-                FullName = fullName,
-                Email = email,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(password),
-                RoleId = studentRole.Id,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            _context.Users.Add(user);
-            _context.StudentProfiles.Add(new StudentProfile
-            {
-                UserId = user.Id,
-                Headline = headline,
-                ResumeUrl = resumeUrl,
-                GraduationYear = graduationYear
-            });
-
+                if (!await _context.Roles.AnyAsync(r => r.Name == roleName))
+                {
+                    _context.Roles.Add(new Role
+                    {
+                        Id = Guid.NewGuid(),
+                        Name = roleName
+                    });
+                }
+            }
             await _context.SaveChangesAsync();
-            return (true, "Student registered successfully.");
         }
 
-        public async Task<(bool Success, string Message)> RegisterRecruiterAsync(
-            string fullName,
-            string email,
-            string password,
-            string companyName,
-            string? companyWebsite)
+        public async Task<AuthResponseDto> RegisterAsync(UnifiedRegisterRequestDto request)
         {
-            if (await _context.Users.AnyAsync(u => u.Email == email))
-                return (false, "Corporate email is already registered.");
+            await SeedDefaultRolesAsync();
 
-            var recruiterRole = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "Recruiter");
-            if (recruiterRole == null)
-                return (false, "Recruiter role not found in database.");
+            var normalizedRole = (request.Role ?? "Student").Trim().ToLowerInvariant();
+            var role = await _context.Roles.FirstOrDefaultAsync(r => r.Name.ToLower() == normalizedRole);
 
-            bool isVerified = false;
-            if (!string.IsNullOrWhiteSpace(companyWebsite) && email.Contains('@'))
+            if (role == null)
             {
-                string emailDomain = email.Split('@').Last().ToLower();
-                string webDomain = companyWebsite
-                    .Replace("https://", "")
-                    .Replace("http://", "")
-                    .Replace("www.", "")
-                    .Split('/')
-                    .First()
-                    .ToLower();
+                return new AuthResponseDto
+                {
+                    Success = false,
+                    Message = "Invalid role. Allowed roles: Student, Recruiter, Admin."
+                };
+            }
 
-                isVerified = emailDomain == webDomain
-                    && emailDomain != "gmail.com"
-                    && emailDomain != "yahoo.com"
-                    && emailDomain != "outlook.com";
+            if (role.Name == "Recruiter" && string.IsNullOrWhiteSpace(request.CompanyName))
+            {
+                return new AuthResponseDto
+                {
+                    Success = false,
+                    Message = "CompanyName is required for Recruiter registration."
+                };
+            }
+
+            var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+            if (await _context.Users.AnyAsync(u => u.Email.ToLower() == normalizedEmail))
+            {
+                return new AuthResponseDto
+                {
+                    Success = false,
+                    Message = "Email is already registered."
+                };
             }
 
             var user = new User
             {
                 Id = Guid.NewGuid(),
-                FullName = fullName,
-                Email = email,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(password),
-                RoleId = recruiterRole.Id,
+                FullName = request.FullName.Trim(),
+                Email = request.Email.Trim(),
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
+                RoleId = role.Id,
                 CreatedAt = DateTime.UtcNow
             };
 
             _context.Users.Add(user);
-            _context.RecruiterProfiles.Add(new RecruiterProfile
+            await _context.SaveChangesAsync();
+
+            if (role.Name == "Student")
             {
-                UserId = user.Id,
-                CompanyName = companyName,
-                CompanyWebsite = companyWebsite,
-               
+                _context.StudentProfiles.Add(new StudentProfile
+                {
+                    UserId = user.Id,
+                    Headline = request.Headline,
+                    GraduationYear = request.GraduationYear,
+                    ResumeUrl = request.ResumeUrl
+                });
+                await _context.SaveChangesAsync();
+            }
+            else if (role.Name == "Recruiter")
+            {
+                _context.RecruiterProfiles.Add(new RecruiterProfile
+                {
+                    UserId = user.Id,
+                    CompanyName = request.CompanyName!.Trim(),
+                    CompanyWebsite = request.CompanyWebsite
+                });
+                await _context.SaveChangesAsync();
+            }
+
+            await _emailService.SendEmailAsync(new EmailRequestDto
+            {
+                ToEmail = user.Email,
+                ReceiverName = user.FullName,
+                Subject = $"Welcome to JobLyzer, {user.FullName}!",
+                HtmlBody = $@"
+                    <h2>Welcome to JobLyzer Portal!</h2>
+                    <p>Hi <strong>{user.FullName}</strong>,</p>
+                    <p>Your registration as a <strong>{role.Name}</strong> was successful.</p>
+                    <p>Best Regards,<br/><strong>JobLyzer Team</strong></p>"
             });
 
-            await _context.SaveChangesAsync();
-            return (true, "Recruiter registered successfully.");
-        }
+            var profile = await GetUserProfileAsync(user.Id);
+            var token = _jwtTokenService.GenerateToken(user, role.Name);
 
-        public async Task<(bool Success, string Message)> RegisterAdminAsync(
-            string fullName,
-            string email,
-            string password)
-        {
-            if (await _context.Users.AnyAsync(u => u.Email == email))
-                return (false, "Admin email is already registered.");
-
-            var adminRole = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "Admin");
-            if (adminRole == null)
-                return (false, "Admin role not found in database.");
-
-            var user = new User
+            return new AuthResponseDto
             {
-                Id = Guid.NewGuid(),
-                FullName = fullName,
-                Email = email,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(password),
-                RoleId = adminRole.Id,
-                CreatedAt = DateTime.UtcNow
+                Success = true,
+                Message = $"{role.Name} registered successfully.",
+                Token = token,
+                User = profile
             };
+        }
 
-            _context.Users.Add(user);
+        public async Task<AuthResponseDto> LoginAsync(LoginRequestDto request)
+        {
+            var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+            var user = await _context.Users
+                .Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail);
+
+            if (user == null || !VerifyPassword(request.Password, user.PasswordHash))
+            {
+                return new AuthResponseDto
+                {
+                    Success = false,
+                    Message = "Invalid email or password."
+                };
+            }
+
+            var roleName = user.Role?.Name ?? "Student";
+            var profile = await GetUserProfileAsync(user.Id);
+            var token = _jwtTokenService.GenerateToken(user, roleName);
+
+            return new AuthResponseDto
+            {
+                Success = true,
+                Message = "Login successful.",
+                Token = token,
+                User = profile
+            };
+        }
+
+        public async Task<UserProfileResponseDto?> GetUserProfileAsync(Guid userId)
+        {
+            var user = await _context.Users
+                .Include(u => u.Role)
+                .Include(u => u.StudentProfile)
+                .Include(u => u.RecruiterProfile)
+                .FirstOrDefaultAsync(u => u.Id == userId);
+
+            if (user == null) return null;
+
+            var photoDir = Path.Combine("wwwroot", "profile-photos");
+            var photoFile = Directory.Exists(photoDir)
+                ? Directory.GetFiles(photoDir, $"{userId}.*").FirstOrDefault()
+                : null;
+
+            return new UserProfileResponseDto
+            {
+                UserId = user.Id,
+                FullName = user.FullName,
+                Email = user.Email,
+                Role = user.Role?.Name ?? "Student",
+                ProfilePhotoUrl = photoFile != null ? $"/profile-photos/{Path.GetFileName(photoFile)}" : null,
+                CreatedAt = user.CreatedAt,
+                Headline = user.StudentProfile?.Headline,
+                GraduationYear = user.StudentProfile?.GraduationYear,
+                ResumeUrl = user.StudentProfile?.ResumeUrl,
+                CompanyName = user.RecruiterProfile?.CompanyName,
+                CompanyWebsite = user.RecruiterProfile?.CompanyWebsite
+            };
+        }
+
+        public async Task<ApiResponseDto> UpdateProfileAsync(Guid userId, UpdateProfileRequestDto request)
+        {
+            var user = await _context.Users
+                .Include(u => u.Role)
+                .Include(u => u.StudentProfile)
+                .Include(u => u.RecruiterProfile)
+                .FirstOrDefaultAsync(u => u.Id == userId);
+
+            if (user == null)
+                return new ApiResponseDto { Success = false, Message = "User not found." };
+
+            user.FullName = request.FullName.Trim();
+
+            if (user.Role?.Name == "Student" && user.StudentProfile != null)
+            {
+                user.StudentProfile.Headline = request.Headline;
+                user.StudentProfile.GraduationYear = request.GraduationYear;
+            }
+            else if (user.Role?.Name == "Recruiter" && user.RecruiterProfile != null)
+            {
+                if (!string.IsNullOrWhiteSpace(request.CompanyName))
+                    user.RecruiterProfile.CompanyName = request.CompanyName.Trim();
+                user.RecruiterProfile.CompanyWebsite = request.CompanyWebsite;
+            }
+
             await _context.SaveChangesAsync();
-            return (true, "Admin registered successfully.");
+            return new ApiResponseDto { Success = true, Message = "Profile updated successfully." };
         }
 
-        public Task<bool> RegisterStudentWithProfileAsync(string email, string password, string resumePath, string institution, string degree, string company, string role, string skillName, int proficiency)
+        public async Task<ApiResponseDto> UpdateProfilePhotoAsync(Guid userId, string photoRelativeUrl)
         {
-            throw new NotImplementedException();
+            var exists = await _context.Users.AnyAsync(u => u.Id == userId);
+            if (!exists)
+                return new ApiResponseDto { Success = false, Message = "User not found." };
+
+            return new ApiResponseDto { Success = true, Message = photoRelativeUrl };
         }
 
-        public Task<bool> RegisterRecruiterAsync(string email, string password, string companyName, string companyWebsite, int teamSizeAllocation)
+        public async Task<ApiResponseDto> ResetPasswordAsync(ResetPasswordRequestDto request)
         {
-            throw new NotImplementedException();
+            var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+            if (!_resetTokens.TryGetValue(normalizedEmail, out var entry) || entry.ExpiresAt < DateTime.UtcNow)
+            {
+                return new ApiResponseDto { Success = false, Message = "Reset link is invalid or has expired." };
+            }
+
+            if (!string.Equals(entry.Token, request.Token.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return new ApiResponseDto { Success = false, Message = "Invalid reset token." };
+            }
+
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail);
+            if (user == null)
+                return new ApiResponseDto { Success = false, Message = "User not found." };
+
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+            await _context.SaveChangesAsync();
+
+            _resetTokens.TryRemove(normalizedEmail, out _);
+
+            return new ApiResponseDto { Success = true, Message = "Password has been reset successfully." };
         }
 
-        public Task<bool> RegisterAdminAsync(string email, string password)
+        private static bool VerifyPassword(string plainPassword, string storedHash)
         {
-            throw new NotImplementedException();
+            return storedHash.StartsWith("$2")
+                ? BCrypt.Net.BCrypt.Verify(plainPassword, storedHash)
+                : storedHash == plainPassword;
         }
+
+
+        public async Task<ApiResponseDto> ChangePasswordAsync(Guid userId, ChangePasswordRequestDto request)
+        {
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId);
+            if (user == null)
+                return new ApiResponseDto { Success = false, Message = "User not found." };
+
+            if (!VerifyPassword(request.CurrentPassword, user.PasswordHash))
+                return new ApiResponseDto { Success = false, Message = "Current password is incorrect." };
+
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+            await _context.SaveChangesAsync();
+
+            return new ApiResponseDto { Success = true, Message = "Password changed successfully." };
+        }
+
+        public async Task<ApiResponseDto> ForgotPasswordAsync(ForgotPasswordRequestDto request)
+        {
+            var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail);
+
+            if (user == null)
+            {
+                return new ApiResponseDto
+                {
+                    Success = true,
+                    Message = "If an account exists with this email, a password reset link has been sent."
+                };
+            }
+
+            var secureToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            _resetTokens[normalizedEmail] = (secureToken, DateTime.UtcNow.AddMinutes(30));
+
+            var resetLink = $"{_emailSettings.FrontendBaseUrl.TrimEnd('/')}/auth/reset-password?email={Uri.EscapeDataString(user.Email)}&token={secureToken}";
+
+            await _emailService.SendEmailAsync(new EmailRequestDto
+            {
+                ToEmail = user.Email,
+                ReceiverName = user.FullName,
+                Subject = "Reset Your JobLyzer Password",
+                HtmlBody = $@"
+                    <h2>Password Reset Request</h2>
+                    <p>Hi <strong>{user.FullName}</strong>,</p>
+                    <p>Click the button below to reset your JobLyzer password (valid for 30 minutes):</p>
+                    <p style='margin:20px 0;'>
+                      <a href='{resetLink}' style='background:#2563eb;color:#fff;padding:12px 22px;text-decoration:none;border-radius:6px;font-weight:bold;'>
+                        Reset Password
+                      </a>
+                    </p>
+                    <p>Or copy this link into your browser:<br/>{resetLink}</p>"
+            });
+
+            return new ApiResponseDto
+            {
+                Success = true,
+                Message = "Password reset link has been sent to your registered email."
+            };
+        }
+
     }
 }

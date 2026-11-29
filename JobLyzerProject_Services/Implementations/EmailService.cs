@@ -1,5 +1,9 @@
-﻿using JobLyzerProject_Services.Interfaces;
-using Microsoft.Extensions.Configuration;
+﻿using JobLyzerProject_Models.DTOs;
+using JobLyzerProject_Models.Options;
+using JobLyzerProject_Services.Interfaces;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using System;
 using System.Net;
 using System.Net.Mail;
 using System.Threading.Tasks;
@@ -8,49 +12,67 @@ namespace JoblyzerProject_Services.Implementations
 {
     public class EmailService : IEmailService
     {
-        private readonly IConfiguration _config;
+        private readonly EmailSettings _settings;
+        private readonly ILogger<EmailService> _logger;
 
-        public EmailService(IConfiguration config)
+        public EmailService(IOptions<EmailSettings> settings, ILogger<EmailService> logger)
         {
-            _config = config;
+            _settings = settings.Value;
+            _logger = logger;
         }
 
-        public async Task SendRegistrationEmailAsync(string toEmail, string fullName, string role)
+        public async Task<bool> SendEmailAsync(EmailRequestDto request)
         {
-            var smtpServer = _config["EmailSettings:SmtpServer"] ?? "smtp.gmail.com";
-            var port = int.Parse(_config["EmailSettings:Port"] ?? "587");
-            var senderName = _config["EmailSettings:SenderName"] ?? "JobLyzer Portal";
-            var senderEmail = _config["EmailSettings:SenderEmail"];
-            var password = _config["EmailSettings:Password"]?.Replace(" ", "");
+            var cleanPassword = _settings.Password?.Replace(" ", string.Empty);
 
-            if (string.IsNullOrWhiteSpace(senderEmail) || string.IsNullOrWhiteSpace(password))
-                return;
-
-            using var client = new SmtpClient(smtpServer, port)
+            if (string.IsNullOrWhiteSpace(_settings.SenderEmail) || string.IsNullOrWhiteSpace(cleanPassword))
             {
-                UseDefaultCredentials = false,
-                Credentials = new NetworkCredential(senderEmail, password),
-                EnableSsl = true,
-                DeliveryMethod = SmtpDeliveryMethod.Network,
-                Timeout = 10000
-            };
+                _logger.LogWarning("SMTP credentials are missing in appsettings.json.");
+                return false;
+            }
 
-            var mailMessage = new MailMessage
+            try
             {
-                From = new MailAddress(senderEmail, senderName),
-                Subject = $"Welcome to JobLyzer, {fullName}!",
-                Body = $@"
-                    <h2>Welcome to JobLyzer Portal!</h2>
-                    <p>Hi <strong>{fullName}</strong>,</p>
-                    <p>Your registration as a <strong>{role}</strong> has been completed successfully.</p>
-                    <p>You can now log in to your dashboard and explore opportunities.</p>
-                    <br/>
-                    <p>Best Regards,<br/><strong>JobLyzer Team</strong></p>",
-                IsBodyHtml = true
-            };
+                using var client = new SmtpClient(_settings.SmtpServer, _settings.Port)
+                {
+                    UseDefaultCredentials = false,
+                    Credentials = new NetworkCredential(_settings.SenderEmail, cleanPassword),
+                    EnableSsl = true,
+                    DeliveryMethod = SmtpDeliveryMethod.Network,
+                    Timeout = 10000
+                };
 
-            mailMessage.To.Add(toEmail);
-            await client.SendMailAsync(mailMessage);
+                using var mailMessage = new MailMessage
+                {
+                    From = new MailAddress(_settings.SenderEmail, _settings.SenderName),
+                    Subject = request.Subject,
+                    Body = request.HtmlBody,
+                    IsBodyHtml = true
+                };
+
+                var recipient = string.IsNullOrWhiteSpace(request.ReceiverName)
+                    ? new MailAddress(request.ToEmail)
+                    : new MailAddress(request.ToEmail, request.ReceiverName);
+
+                mailMessage.To.Add(recipient);
+
+                if (request.CcEmails != null)
+                {
+                    foreach (var cc in request.CcEmails)
+                    {
+                        if (!string.IsNullOrWhiteSpace(cc))
+                            mailMessage.CC.Add(cc);
+                    }
+                }
+
+                await client.SendMailAsync(mailMessage);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Email delivery failed for {ToEmail} | Subject: {Subject}", request.ToEmail, request.Subject);
+                return false;
+            }
         }
     }
 }
